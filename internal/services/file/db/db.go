@@ -166,6 +166,25 @@ func (d *DB) SetIndexed(id string, indexed bool) error {
 	return nil
 }
 
+// ListPending returns all files where indexed = false.
+func (d *DB) ListPending() ([]*File, error) {
+	rows, err := d.db.Query(`SELECT id, name, path, size, content_type, mime_type, indexed, created_at, updated_at FROM files WHERE indexed = 0 ORDER BY created_at ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list pending files: %w", err)
+	}
+	defer rows.Close()
+
+	files := make([]*File, 0)
+	for rows.Next() {
+		file, err := scanFile(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+	return files, rows.Err()
+}
+
 func (d *DB) Delete(id string) error {
 	_, err := d.db.Exec(`DELETE FROM files WHERE id = ?`, id)
 	if err != nil {

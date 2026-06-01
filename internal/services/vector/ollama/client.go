@@ -19,13 +19,13 @@ type Client struct {
 	httpClient  *http.Client
 }
 
-func New(baseURL, embedModel, llmModel, visionModel string) *Client {
+func New(baseURL, embedModel, llmModel, visionModel string, timeout time.Duration) *Client {
 	return &Client{
 		baseURL:     strings.TrimRight(baseURL, "/"),
 		embedModel:  embedModel,
 		llmModel:    llmModel,
 		visionModel: visionModel,
-		httpClient:  &http.Client{Timeout: 120 * time.Second},
+		httpClient:  &http.Client{Timeout: timeout},
 	}
 }
 

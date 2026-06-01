@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -90,8 +91,15 @@ func (h *Handler) Search(c *gin.Context) {
 		return
 	}
 
+	// print query payload
+	log.Printf("search query: %s, embedding length: %d, limit: %d", query, len(embedding), limit)
+	log.Printf("embedding sample: %v", embedding[:min(5, len(embedding))]) // log first 5 dimensions of the embedding for debugging
+	log.Printf("querying ChromaDB with embedding of length %d and limit %d", len(embedding), limit)
+
 	result, err := h.chroma.Query(c.Request.Context(), embedding, limit)
 	if err != nil {
+		// verbose error logging for debugging, but return a generic error message to the client
+		log.Printf("vector search error: %v", err)
 		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to query vectors"})
 		return
 	}

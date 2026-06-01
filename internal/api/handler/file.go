@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"context"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -50,6 +52,44 @@ func (h *FileHandler) Upload(c *gin.Context) {
 	c.Data(result.StatusCode, contentTypeOf(result.RawBody), result.RawBody)
 }
 
+// ReindexFile re-triggers the indexing pipeline for a specific file regardless
+// of its current indexed status. Returns immediately; indexing runs in the background.
+func (h *FileHandler) ReindexFile(c *gin.Context) {
+	fileID := c.Param("id")
+	if fileID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "id is required"})
+		return
+	}
+
+	// Reset indexed flag so callers can track progress.
+	if err := h.files.SetIndexed(c.Request.Context(), fileID, false); err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to reset indexed flag"})
+		return
+	}
+
+	h.indexUploadedFile(c, fileID)
+	c.JSON(http.StatusAccepted, gin.H{"queued": fileID})
+}
+
+// ReindexPending fetches all un-indexed files from the file service and
+// re-triggers the appropriate indexing pipeline for each one in the background.
+// Returns immediately with the list of file IDs that were queued.
+func (h *FileHandler) ReindexPending(c *gin.Context) {
+	pending, err := h.files.ListPending(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "failed to list pending files"})
+		return
+	}
+
+	queued := make([]string, 0, len(pending))
+	for _, f := range pending {
+		h.indexUploadedFile(c, f.ID)
+		queued = append(queued, f.ID)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"queued": queued, "count": len(queued)})
+}
+
 // Proxy returns a handler that reverse-proxies all other file-service routes.
 func (h *FileHandler) Proxy() gin.HandlerFunc {
 	target, _ := url.Parse(h.files.BaseURL())
@@ -73,6 +113,7 @@ func (h *FileHandler) Proxy() gin.HandlerFunc {
 func (h *FileHandler) indexUploadedFile(c *gin.Context, fileID string) {
 	meta, err := h.files.GetMeta(c.Request.Context(), fileID)
 	if err != nil {
+		log.Printf("[indexUploadedFile] failed to get meta for %s: %v", fileID, err)
 		return
 	}
 
@@ -88,27 +129,47 @@ func (h *FileHandler) indexUploadedFile(c *gin.Context, fileID string) {
 }
 
 // indexText extracts plain-text content and stores embeddings in ChromaDB.
+// Content is fetched synchronously (fast), then chunking+embedding runs in the
+// background so the upload response is not blocked by slow CPU inference.
 func (h *FileHandler) indexText(c *gin.Context, fileID string) {
 	content, err := h.files.GetTextContent(c.Request.Context(), fileID)
-	if err != nil || strings.TrimSpace(content.Content) == "" {
+	if err != nil {
+		log.Printf("[indexText] failed to get content for %s: %v", fileID, err)
+		return
+	}
+	if strings.TrimSpace(content.Content) == "" {
 		return
 	}
 
-	if err := h.vectors.IndexText(c.Request.Context(), vectorservice.IndexTextRequest{
-		DocumentID: content.ID,
-		FileName:   content.Name,
-		Content:    content.Content,
-	}); err != nil {
-		return
-	}
+	docID := content.ID
+	fileName := content.Name
+	text := content.Content
 
-	_ = h.files.SetIndexed(c.Request.Context(), fileID, true)
+	go func() {
+		ctx := context.Background()
+		if err := h.vectors.IndexText(ctx, vectorservice.IndexTextRequest{
+			DocumentID: docID,
+			FileName:   fileName,
+			Content:    text,
+		}); err != nil {
+			log.Printf("[indexText] failed to index %s: %v", fileID, err)
+			return
+		}
+		if err := h.files.SetIndexed(ctx, fileID, true); err != nil {
+			log.Printf("[indexText] failed to mark %s as indexed: %v", fileID, err)
+		}
+	}()
 }
 
 // indexImage encodes the image as base64 and sends it for vision captioning.
+// Runs in the background so the upload response is not blocked by slow inference.
 func (h *FileHandler) indexImage(c *gin.Context, fileID, fileName, mimeType string) {
 	data, err := h.files.GetBase64(c.Request.Context(), fileID)
-	if err != nil || data.Data == "" {
+	if err != nil {
+		log.Printf("[indexImage] failed to get base64 for %s: %v", fileID, err)
+		return
+	}
+	if data.Data == "" {
 		return
 	}
 
@@ -117,36 +178,50 @@ func (h *FileHandler) indexImage(c *gin.Context, fileID, fileName, mimeType stri
 		resolvedMime = data.MimeType
 	}
 
-	if _, err := h.vectors.IndexMedia(c.Request.Context(), vectorservice.IndexMediaRequest{
-		DocumentID: fileID,
-		FileName:   fileName,
-		MimeType:   resolvedMime,
-		Base64Data: data.Data,
-	}); err != nil {
-		return
-	}
-
-	_ = h.files.SetIndexed(c.Request.Context(), fileID, true)
+	go func() {
+		ctx := context.Background()
+		if _, err := h.vectors.IndexMedia(ctx, vectorservice.IndexMediaRequest{
+			DocumentID: fileID,
+			FileName:   fileName,
+			MimeType:   resolvedMime,
+			Base64Data: data.Data,
+		}); err != nil {
+			log.Printf("[indexImage] failed to index %s: %v", fileID, err)
+			return
+		}
+		if err := h.files.SetIndexed(ctx, fileID, true); err != nil {
+			log.Printf("[indexImage] failed to mark %s as indexed: %v", fileID, err)
+		}
+	}()
 }
 
 // indexVideo extracts a representative frame from the video and sends it for
-// vision captioning, using image/jpeg as the MIME type for the frame.
+// vision captioning. Runs in the background so the upload response is not blocked.
 func (h *FileHandler) indexVideo(c *gin.Context, fileID, fileName, _ string) {
 	frame, err := h.files.GetVideoFrame(c.Request.Context(), fileID)
-	if err != nil || frame.Data == "" {
+	if err != nil {
+		log.Printf("[indexVideo] failed to get frame for %s: %v", fileID, err)
+		return
+	}
+	if frame.Data == "" {
 		return
 	}
 
-	if _, err := h.vectors.IndexMedia(c.Request.Context(), vectorservice.IndexMediaRequest{
-		DocumentID: fileID,
-		FileName:   fileName,
-		MimeType:   "image/jpeg",
-		Base64Data: frame.Data,
-	}); err != nil {
-		return
-	}
-
-	_ = h.files.SetIndexed(c.Request.Context(), fileID, true)
+	go func() {
+		ctx := context.Background()
+		if _, err := h.vectors.IndexMedia(ctx, vectorservice.IndexMediaRequest{
+			DocumentID: fileID,
+			FileName:   fileName,
+			MimeType:   "image/jpeg",
+			Base64Data: frame.Data,
+		}); err != nil {
+			log.Printf("[indexVideo] failed to index %s: %v", fileID, err)
+			return
+		}
+		if err := h.files.SetIndexed(ctx, fileID, true); err != nil {
+			log.Printf("[indexVideo] failed to mark %s as indexed: %v", fileID, err)
+		}
+	}()
 }
 
 // contentTypeOf guesses the Content-Type from a raw JSON body.

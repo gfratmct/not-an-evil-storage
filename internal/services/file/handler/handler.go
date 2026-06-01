@@ -217,6 +217,16 @@ func (h *Handler) SetIndexed(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": c.Param("id"), "indexed": payload.Indexed})
 }
 
+// ListPending returns all files that have not yet been indexed.
+func (h *Handler) ListPending(c *gin.Context) {
+	files, err := h.db.ListPending()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list pending files"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"files": files})
+}
+
 func parseQueryInt(value string, fallback int) int {
 	parsed, err := strconv.Atoi(value)
 	if err != nil {

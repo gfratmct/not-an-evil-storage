@@ -1,16 +1,15 @@
 package router
 
 import (
-	"time"
-
 	"github.com/gin-gonic/gin"
 
 	"github.com/gfratmct/not-an-evil-storage/internal/api/handler"
 	"github.com/gfratmct/not-an-evil-storage/internal/api/middleware"
 	"github.com/gfratmct/not-an-evil-storage/internal/cache"
+	"github.com/gfratmct/not-an-evil-storage/internal/config"
 )
 
-func Setup(r *gin.Engine, fh *handler.FileHandler, vh *handler.VectorHandler, c *cache.Cache) {
+func Setup(r *gin.Engine, fh *handler.FileHandler, vh *handler.VectorHandler, c *cache.Cache, cfg *config.Config) {
 	r.Use(middleware.Logger())
 	r.Use(gin.Recovery())
 
@@ -20,12 +19,15 @@ func Setup(r *gin.Engine, fh *handler.FileHandler, vh *handler.VectorHandler, c 
 
 	v1 := r.Group("/v1")
 
-	v1.POST("/files/upload", fh.Upload)
-	v1.GET("/files/*path", middleware.CacheResponse(c, 30*time.Second), fh.Proxy())
+	maxUploadBytes := cfg.MaxUploadMB << 20
+	v1.POST("/files/upload", middleware.LimitUploadSize(maxUploadBytes), fh.Upload)
+	v1.POST("/files/reindex-pending", fh.ReindexPending)
+	v1.POST("/files/:id/reindex", fh.ReindexFile)
+	v1.GET("/files/*path", middleware.CacheResponse(c, cfg.FileCacheTTL), fh.Proxy())
 	v1.DELETE("/files/*path", fh.Proxy())
 	v1.PATCH("/files/*path", fh.Proxy())
 
-	v1.GET("/vectors/*path", middleware.CacheResponse(c, 60*time.Second), vh.Proxy())
+	v1.GET("/vectors/*path", middleware.CacheResponse(c, cfg.VectorCacheTTL), vh.Proxy())
 	v1.POST("/vectors/*path", vh.Proxy())
 	v1.DELETE("/vectors/*path", vh.Proxy())
 }

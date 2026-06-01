@@ -1,0 +1,1 @@
+export { FileDetail } from './FileDetail';

@@ -13,6 +13,7 @@ func Setup(r *gin.Engine, h *handler.Handler) {
 		files.POST("/upload", h.Upload)
 		files.GET("", h.List)
 		files.GET("/search", h.Search)
+		files.GET("/pending", h.ListPending)
 		files.GET("/:id", h.GetByID)
 		files.GET("/:id/download", h.Download)
 		files.GET("/:id/content", h.GetContent)

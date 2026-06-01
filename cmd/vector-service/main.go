@@ -27,15 +27,12 @@ func main() {
 	}
 
 	ctx := context.Background()
-	chromaClient := chroma.New(cfg.ChromaURL, cfg.ChromaCollection)
-	if err := chromaClient.EnsureCollection(ctx); err != nil {
-		log.Printf("Warning: Chroma collection not ready: %v", err)
-	}
-	if err := chromaClient.GetCollection(ctx); err != nil {
-		log.Printf("Warning: Chroma health check failed: %v", err)
+	chromaClient := chroma.New(cfg.ChromaURL, cfg.ChromaCollection, cfg.ChromaTenant, cfg.ChromaDatabase, cfg.ChromaTimeout)
+	if err := chromaClient.Bootstrap(ctx); err != nil {
+		log.Printf("Warning: Chroma bootstrap failed: %v", err)
 	}
 
-	ollamaClient := ollama.New(cfg.OllamaURL, cfg.OllamaEmbedModel, cfg.OllamaLLMModel, cfg.OllamaVisionModel)
+	ollamaClient := ollama.New(cfg.OllamaURL, cfg.OllamaEmbedModel, cfg.OllamaLLMModel, cfg.OllamaVisionModel, cfg.OllamaTimeout)
 	if err := ollamaClient.Ping(ctx); err != nil {
 		log.Printf("Warning: Ollama not available: %v", err)
 	}

@@ -43,10 +43,11 @@ type Client struct {
 }
 
 // NewClient returns a Client configured for the given base URL.
-// If httpClient is nil a default client with a 120 s timeout is used.
+// If httpClient is nil a default client with a 10-minute timeout is used —
+// long enough to accommodate CPU-only vision model inference on slow hardware.
 func NewClient(baseURL string, httpClient *http.Client) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 120 * time.Second}
+		httpClient = &http.Client{Timeout: 720 * time.Second}
 	}
 	return &Client{
 		baseURL:    strings.TrimRight(baseURL, "/"),

@@ -142,6 +142,17 @@ func (c *Client) GetVideoFrame(ctx context.Context, id string) (*FileMediaData, 
 	return &result, nil
 }
 
+// ListPending returns all files that have not yet been indexed.
+func (c *Client) ListPending(ctx context.Context) ([]*FileMeta, error) {
+	var result struct {
+		Files []*FileMeta `json:"files"`
+	}
+	if err := c.getJSON(ctx, "/v1/files/pending", &result); err != nil {
+		return nil, fmt.Errorf("file client ListPending: %w", err)
+	}
+	return result.Files, nil
+}
+
 // SetIndexed patches the indexed flag on a file record.
 func (c *Client) SetIndexed(ctx context.Context, id string, indexed bool) error {
 	payload, _ := json.Marshal(map[string]bool{"indexed": indexed})

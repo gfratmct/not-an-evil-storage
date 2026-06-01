@@ -32,3 +32,16 @@ go.work.sum
 # .vscode/
 
 .DS_Store
+
+data/
+
+# Air hot-reload build output
+tmp/
+
+frontend/dist/
+frontend/node_modules/
+frontend/package-lock.json
+frontend/.env
+frontend/pnpm-lock.yaml
+
+.air.*

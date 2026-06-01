@@ -28,17 +28,14 @@ func main() {
 		log.Printf("Warning: Redis not available: %v", err)
 	}
 
-	// Shared HTTP client: all inter-service calls reuse the same transport.
-	httpClient := &http.Client{Timeout: 120 * time.Second}
-
-	files := fileservice.NewClient(cfg.FileServiceURL, httpClient)
-	vectors := vectorservice.NewClient(cfg.VectorServiceURL, httpClient)
+	files := fileservice.NewClient(cfg.FileServiceURL, &http.Client{Timeout: cfg.FileServiceTimeout})
+	vectors := vectorservice.NewClient(cfg.VectorServiceURL, &http.Client{Timeout: cfg.VectorServiceTimeout})
 
 	fh := handler.NewFileHandler(files, vectors, redisCache)
 	vh := handler.NewVectorHandler(vectors, redisCache)
 
 	r := gin.New()
-	router.Setup(r, fh, vh, redisCache)
+	router.Setup(r, fh, vh, redisCache, cfg)
 
 	srv := &http.Server{
 		Addr:    ":" + cfg.Port,
